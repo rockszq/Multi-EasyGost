@@ -1,15 +1,13 @@
 [Unit]
-Description=gost
-After=network-online.target
-Wants=network-online.target systemd-networkd-wait-online.service
+Description=GO Simple Tunnel
+After=network.target
+Wants=network.target
 
 [Service]
 Type=simple
-User=root
-Restart=always
-RestartSec=5
-DynamicUser=true
-ExecStart=/usr/bin/gost -C /etc/gost/config.json
+ExecStart=/usr/bin/gost -C /etc/gost/gost.json
+Restart=on-failure
+LimitNOFILE=1048576
 
 [Install]
 WantedBy=multi-user.target

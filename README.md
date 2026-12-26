@@ -1,60 +1,28 @@
-# Multi-EasyGost一键脚本使用指南
-***
-## 感谢: 
-1. 感谢 @ginuerzh 大佬开发的 [gost](https://github.com/ginuerzh/gost) 隧道程序 ，功能强大使用简单，想要详细了解的朋友可以查看[官方文档](https://docs.ginuerzh.xyz/gost/)
-2. 感谢 @风萧萧兮易水寒 大佬的[原始脚本](https://www.fiisi.com/?p=125)
-3. 感谢 @ STSDUST 提供的EasyGost脚本（已删库），此脚本是基于其进行修改增强
-***
-## 简介
+# Multi-EasyGost 一键脚本使用指南（v3）
 
-> 项目地址及帮助文档:  
-> https://github.com/rockszq/Multi-EasyGost (fork of KANIKIG/Multi-EasyGost)
-***
-## 脚本
+> 本仓库为 `rockszq/Multi-EasyGost`（fork of `KANIKIG/Multi-EasyGost`），用于个人维护。
+> 当前版本基于 **gost v3（go-gost/gost）**，不兼容 gost v2 配置/链路。
 
-* 启动脚本  
-  `wget --no-check-certificate -O gost.sh https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.sh && chmod +x gost.sh && ./gost.sh`  
-* 再次运行本脚本只需要输入`./gost.sh`回车即可  
+## 特性
+- 使用 systemd 管理 gost v3（`/etc/gost/gost.json`），支持多条转发规则。
+- 支持 tcp+udp 不加密转发、加密隧道转发（tls/ws/wss）、解密对接转发。
+- Shadowsocks 由 [Shadowsocks-Rust](https://github.com/rockszq/Shadowsocks-Rust) 管理（支持 SS2022/AEAD，替代 gost 内置落后 SS）。
+- socks5/http 代理仍由 gost v3 提供。
+- 支持简单均衡负载、CDN 节点转发、自定义 TLS 证书、定时重启。
 
-> 注：由于 gost v2.11.2 功能稳定，此脚本将一直采用该版本，后续不再跟随官方更新
+## 重要说明
+- **v3 与 v2 不互通**：中转端与落地端必须同步使用本脚本（v3）。
+- 脚本保留 `rawconf` 规则管理；升级后请重新生成配置（不会自动迁移旧 v2 `config.json`）。
+- `cdnno`（不加密转发 CDN）在 v3 中不支持 host 注入：脚本会降级为普通转发并给出警告，建议使用 `cdnws/cdnwss`。
 
-## 功能
+## 启动脚本
+```bash
+wget --no-check-certificate -O gost.sh https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.sh && chmod +x gost.sh && ./gost.sh
+```
+再次运行：`./gost.sh`
 
-### 原脚本功能
-
-- 实现了systemd及gost配置文件对gost进行管理
-- 在不借助其他工具(如screen)的情况下实现多条转发规则同时生效
-- 机器reboot后转发不失效
-- 支持传输类型：
-  - tcp+udp不加密转发
-  -  relay+tls加密
-
-### 此脚本新增功能
-
-- 增加了传输类型选择功能
-- 新支持传输类型
-  - relay+ws
-  - relay+wss
-- Shadowsocks 由 [Shadowsocks-Rust](https://github.com/rockszq/Shadowsocks-Rust) 管理（支持 SS2022/AEAD，替代 gost 内置落后 SS）
-- 落地机一键创建socks5/http代理 (gost内置)
-- 支持多传输类型的多落地简单型均衡负载
-- 简单创建或删除gost定时重启任务
-- 脚本自动检查更新
-- 转发CDN自选节点ip
-- 支持自定义tls证书，落地可一键申请证书，中转可开启证书校验
-
-## 功能展示
-
-![iShot2020-12-14下午05.42.23.png](https://i.loli.net/2020/12/14/q75PO6s2DMIcUKB.png)
-
-![iShot2020-12-14下午05.42.39.png](https://i.loli.net/2020/12/14/vzpGlWmPtCrneOY.png)
-
-![2](https://i.loli.net/2020/10/16/fBHgwStVQxc821z.png)
-
-![3](https://i.loli.net/2020/10/16/xgZ6eVAwSzDUFjO.png)
-
-![4](https://i.loli.net/2020/10/16/lt6uAzI5X7yYWhr.png)
-
-![iShot2020-12-14下午05.43.46.png](https://i.loli.net/2020/12/14/YjiFTMCKs8lANbI.png)
-
-![iShot2020-12-14下午05.43.11.png](https://i.loli.net/2020/12/14/VIcQSsoUaqpzx5T.png)
+## 参考
+- gost v3: https://github.com/go-gost/gost
+- gost v3 文档: https://gost.run/
+- Shadowsocks-Rust 管理脚本: https://github.com/rockszq/Shadowsocks-Rust
+- 上游原项目: https://github.com/KANIKIG/Multi-EasyGost

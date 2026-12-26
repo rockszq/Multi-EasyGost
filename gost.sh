@@ -2,26 +2,11 @@
 Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Font_color_suffix="\033[0m"
 Info="${Green_font_prefix}[信息]${Font_color_suffix}"
 Error="${Red_font_prefix}[错误]${Font_color_suffix}"
-shell_version="1.2.0"
-ct_new_ver="2.11.2" # 2.x 不再跟随官方更新
-gost_conf_path="/etc/gost/config.json"
+shell_version="3.0.0"
+ct_new_ver="3.3.3"
+gost_conf_path="/etc/gost/gost.json"
 raw_conf_path="/etc/gost/rawconf"
-function checknew() {
-  checknew=$(gost -V 2>&1 | awk '{print $2}')
-  # check_new_ver
-  echo "你的gost版本为:""$checknew"""
-  echo -n 是否更新\(y/n\)\:
-  read checknewnum
-  if test $checknewnum = "y"; then
-    cp -r /etc/gost /tmp/
-    Install_ct
-    rm -rf /etc/gost
-    mv /tmp/gost /etc/
-    systemctl restart gost
-  else
-    exit 0
-  fi
-}
+
 function check_sys() {
   if [[ -f /etc/redhat-release ]]; then
     release="centos"
@@ -39,104 +24,219 @@ function check_sys() {
     release="centos"
   fi
   bit=$(uname -m)
-  if test "$bit" != "x86_64"; then
-    echo "请输入你的芯片架构，/386/armv5/armv6/armv7/armv8"
-    read bit
-  else
-    bit="amd64"
-  fi
 }
+
+function map_arch() {
+  local input_arch="$1"
+  case "$input_arch" in
+    x86_64|amd64) echo "amd64" ;;
+    386|i386|i686) echo "386" ;;
+    armv5*) echo "armv5" ;;
+    armv6*) echo "armv6" ;;
+    armv7*|armhf) echo "armv7" ;;
+    aarch64|armv8*|arm64) echo "arm64" ;;
+    mips) echo "__ASK_MIPS__" ;;
+    mipsle) echo "__ASK_MIPSLE__" ;;
+    mips64) echo "__ASK_MIPS64__" ;;
+    mips64le) echo "__ASK_MIPS64LE__" ;;
+    mips_softfloat|mips_hardfloat|mipsle_softfloat|mipsle_hardfloat|mips64_hardfloat|mips64le_hardfloat|s390x|riscv64|loong64|amd64v3) echo "$input_arch" ;;
+    *) echo "$input_arch" ;;
+  esac
+}
+
+function detect_arch() {
+  check_sys
+  local mapped
+  mapped=$(map_arch "$bit")
+  if [[ "$mapped" == "__ASK_MIPS__" ]]; then
+    echo -e "检测到 mips，请选择具体架构：mips_hardfloat / mips_softfloat"
+    read -e -p "请输入:" bit
+    mapped=$(map_arch "$bit")
+  elif [[ "$mapped" == "__ASK_MIPSLE__" ]]; then
+    echo -e "检测到 mipsle，请选择具体架构：mipsle_hardfloat / mipsle_softfloat"
+    read -e -p "请输入:" bit
+    mapped=$(map_arch "$bit")
+  elif [[ "$mapped" == "__ASK_MIPS64__" ]]; then
+    echo -e "检测到 mips64，请选择：mips64_hardfloat"
+    read -e -p "请输入:" bit
+    mapped=$(map_arch "$bit")
+  elif [[ "$mapped" == "__ASK_MIPS64LE__" ]]; then
+    echo -e "检测到 mips64le，请选择：mips64le_hardfloat"
+    read -e -p "请输入:" bit
+    mapped=$(map_arch "$bit")
+  fi
+  if [[ -z "$mapped" ]]; then
+    echo -e "${Error} 无法识别架构，请手动输入（例如 amd64/arm64/armv7/mips_hardfloat）"
+    read -e -p "请输入架构:" bit
+    mapped=$(map_arch "$bit")
+  fi
+  bit="$mapped"
+}
+
 function Installation_dependency() {
-  gzip_ver=$(gzip -V)
-  if [[ -z ${gzip_ver} ]]; then
+  local dep_missing=0
+  command -v wget >/dev/null 2>&1 || dep_missing=1
+  command -v tar >/dev/null 2>&1 || dep_missing=1
+  command -v gzip >/dev/null 2>&1 || dep_missing=1
+  if [[ $dep_missing -eq 1 ]]; then
     if [[ ${release} == "centos" ]]; then
-      yum update
-      yum install -y gzip wget
+      yum install -y wget tar gzip
     else
       apt-get update
-      apt-get install -y gzip wget
+      apt-get install -y wget tar gzip
     fi
   fi
 }
+
 function check_root() {
   [[ $EUID != 0 ]] && echo -e "${Error} 当前非ROOT账号(或没有ROOT权限)，无法继续操作，请更换ROOT账号或使用 ${Green_background_prefix}sudo su${Font_color_suffix} 命令获取临时ROOT权限（执行后可能会提示输入当前账号的密码）。" && exit 1
 }
-function check_new_ver() {
-  # deprecated
-  ct_new_ver=$(wget --no-check-certificate -qO- -t2 -T3 https://api.github.com/repos/ginuerzh/gost/releases/latest | grep "tag_name" | head -n 1 | awk -F ":" '{print $2}' | sed 's/\"//g;s/,//g;s/ //g;s/v//g')
-  if [[ -z ${ct_new_ver} ]]; then
-    ct_new_ver="2.11.2"
-    echo -e "${Error} gost 最新版本获取失败，正在下载v${ct_new_ver}版"
-  else
-    echo -e "${Info} gost 目前最新版本为 ${ct_new_ver}"
-  fi
-}
+
 function check_file() {
   if test ! -d "/usr/lib/systemd/system/"; then
-    mkdir /usr/lib/systemd/system
+    mkdir -p /usr/lib/systemd/system
     chmod -R 777 /usr/lib/systemd/system
   fi
 }
+
 function check_nor_file() {
   rm -rf "$(pwd)"/gost
+  rm -rf "$(pwd)"/gost.tar.gz
   rm -rf "$(pwd)"/gost.service
+  rm -rf "$(pwd)"/gost.json
   rm -rf "$(pwd)"/config.json
-  rm -rf /etc/gost
+  rm -rf /etc/gost/config.json
   rm -rf /usr/lib/systemd/system/gost.service
   rm -rf /usr/bin/gost
 }
+
+function ensure_gost_json() {
+  mkdir -p /etc/gost
+  if [[ -f "/etc/gost/config.json" && ! -f "$gost_conf_path" ]]; then
+    echo -e "${Info} 检测到旧 v2 配置 /etc/gost/config.json（不会自动迁移/删除）；将使用新的 $gost_conf_path"
+  fi
+  if [[ ! -f "$gost_conf_path" ]]; then
+    echo '{"services":[],"chains":[]}' > "$gost_conf_path"
+    chmod 644 "$gost_conf_path"
+  fi
+}
+
+function backup_rawconf() {
+  if [[ -f "$raw_conf_path" ]]; then
+    cp -f "$raw_conf_path" /tmp/gost_rawconf.bak
+  fi
+}
+
+function restore_rawconf() {
+  if [[ -f /tmp/gost_rawconf.bak ]]; then
+    mkdir -p /etc/gost
+    mv -f /tmp/gost_rawconf.bak "$raw_conf_path"
+  fi
+}
+
+function download_gost_binary() {
+  local arch="$1"
+  local ver="$2"
+  local asset="gost_${ver}_linux_${arch}.tar.gz"
+  local url="https://github.com/go-gost/gost/releases/download/v${ver}/${asset}"
+  rm -rf gost.tar.gz gost "$asset"
+  echo -e "${Info} 下载 ${url}"
+  wget --no-check-certificate -O gost.tar.gz "$url"
+  if [[ $? -ne 0 ]]; then
+    echo -e "${Error} 下载失败：${url}"
+    rm -rf gost.tar.gz
+    return 1
+  fi
+  tar -xzf gost.tar.gz gost
+  if [[ $? -ne 0 || ! -f gost ]]; then
+    tar -xzf gost.tar.gz
+    if [[ ! -f gost ]]; then
+      echo -e "${Error} 解压失败或未找到 gost 二进制"
+      rm -rf gost.tar.gz gost LICENSE README* README.* 2>/dev/null
+      return 1
+    fi
+  fi
+  mv -f gost /usr/bin/gost
+  chmod +x /usr/bin/gost
+  rm -rf gost.tar.gz LICENSE README* README.* 2>/dev/null
+  return 0
+}
+
+function install_service_file() {
+  wget --no-check-certificate -O gost.service https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.service
+  chmod 644 gost.service
+  mv -f gost.service /usr/lib/systemd/system/gost.service
+  systemctl daemon-reload
+}
+
 function Install_ct() {
   check_root
+  backup_rawconf
   check_nor_file
   Installation_dependency
   check_file
-  check_sys
-  # check_new_ver
-  rm -rf gost-linux-"$bit"-"$ct_new_ver".gz
-  wget --no-check-certificate https://github.com/ginuerzh/gost/releases/download/v"$ct_new_ver"/gost-linux-"$bit"-"$ct_new_ver".gz
-  gunzip gost-linux-"$bit"-"$ct_new_ver".gz
-  mv gost-linux-"$bit"-"$ct_new_ver" gost
-  mv gost /usr/bin/gost
-  chmod -R 777 /usr/bin/gost
-  wget --no-check-certificate https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.service && chmod -R 777 gost.service && mv gost.service /usr/lib/systemd/system
-  mkdir /etc/gost && wget --no-check-certificate https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/config.json && mv config.json /etc/gost && chmod -R 777 /etc/gost
-
+  detect_arch
+  echo -e "${Info} 将安装 gost v${ct_new_ver} (arch=${bit})"
+  download_gost_binary "$bit" "$ct_new_ver" || { restore_rawconf; exit 1; }
+  install_service_file
+  ensure_gost_json
+  restore_rawconf
   systemctl enable gost && systemctl restart gost
   echo "------------------------------"
-  if test -a /usr/bin/gost -a /usr/lib/systemd/system/gost.service -a /etc/gost/config.json; then
-    echo "gost安装成功"
-    rm -rf "$(pwd)"/gost
-    rm -rf "$(pwd)"/gost.service
-    rm -rf "$(pwd)"/config.json
+  if test -a /usr/bin/gost -a /usr/lib/systemd/system/gost.service -a "$gost_conf_path"; then
+    echo "gost安装成功（v3）"
   else
     echo "gost没有安装成功"
     rm -rf "$(pwd)"/gost
     rm -rf "$(pwd)"/gost.service
-    rm -rf "$(pwd)"/config.json
+    rm -rf "$(pwd)"/gost.json
   fi
 }
+
 function Uninstall_ct() {
+  echo -e "${Info} 将卸载 gost 并删除 /etc/gost（含 rawconf 规则）"
   rm -rf /usr/bin/gost
   rm -rf /usr/lib/systemd/system/gost.service
   rm -rf /etc/gost
   rm -rf "$(pwd)"/gost.sh
+  systemctl daemon-reload 2>/dev/null
   echo "gost已经成功删除"
 }
+
 function Start_ct() {
   systemctl start gost
   echo "已启动"
 }
+
 function Stop_ct() {
   systemctl stop gost
   echo "已停止"
 }
+
 function Restart_ct() {
-  rm -rf /etc/gost/config.json
+  rm -rf "$gost_conf_path"
   confstart
   writeconf
   conflast
   systemctl restart gost
   echo "已重读配置并重启"
+}
+
+function checknew() {
+  check_root
+  echo -e "${Info} 当前 gost 版本信息："
+  gost -V 2>&1 || echo "(无法执行 gost -V)"
+  echo -e "将从 go-gost/gost 下载 v${ct_new_ver} 二进制并替换（不触碰 ${gost_conf_path} 与 ${raw_conf_path}）"
+  echo -n "是否更新(y/n): "
+  read checknewnum
+  if test "$checknewnum" = "y"; then
+    detect_arch
+    download_gost_binary "$bit" "$ct_new_ver" || exit 1
+    systemctl restart gost
+    echo -e "${Info} 更新完成"
+  else
+    exit 0
+  fi
 }
 function read_protocol() {
   echo -e "请问您要设置哪种功能: "
@@ -156,7 +256,7 @@ function read_protocol() {
   echo -e "说明: Shadowsocks 由 rockszq/Shadowsocks-Rust 管理(SS2022/AEAD); socks5/http 仍使用gost内置"
   echo -e "-----------------------------------"
   echo -e "[5] 进阶：多落地均衡负载"
-  echo -e "说明: 支持各种加密方式的简单均衡负载"
+  echo -e "说明: 支持按iplist文件实现简单均衡负载"
   echo -e "-----------------------------------"
   echo -e "[6] 进阶：转发CDN自选节点"
   echo -e "说明: 只需在中转机设置"
@@ -315,30 +415,201 @@ function eachconf_retrieve() {
   s_port=${flag_s_port#*/}
   is_encrypt=${flag_s_port%/*}
 }
-function confstart() {
-  echo "{
-    \"Debug\": true,
-    \"Retries\": 0,
-    \"ServeNodes\": [" >>$gost_conf_path
+function json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
-function multiconfstart() {
-  echo "        {
-            \"Retries\": 0,
-            \"ServeNodes\": [" >>$gost_conf_path
-}
-function conflast() {
-  echo "    ]
-}" >>$gost_conf_path
-}
-function multiconflast() {
-  if [ $i -eq $count_line ]; then
-    echo "            ]
-        }" >>$gost_conf_path
-  else
-    echo "            ]
-        }," >>$gost_conf_path
+
+function parse_secure_port() {
+  raw_d_port="$1"
+  d_port_clean="${raw_d_port%%\?*}"
+  d_secure="false"
+  if echo "$raw_d_port" | grep -q "secure=true"; then
+    d_secure="true"
   fi
 }
+
+function add_svc() {
+  local obj="$1"
+  if [ "$SVC_FIRST" = "1" ]; then
+    SVC_FIRST=0
+  else
+    printf ',\n' >> "$SVC_FILE"
+  fi
+  printf '%s' "$obj" >> "$SVC_FILE"
+}
+
+function add_chn() {
+  local obj="$1"
+  if [ "$CHN_FIRST" = "1" ]; then
+    CHN_FIRST=0
+  else
+    printf ',\n' >> "$CHN_FILE"
+  fi
+  printf '%s' "$obj" >> "$CHN_FILE"
+}
+
+function confstart() {
+  SVC_FILE=$(mktemp)
+  CHN_FILE=$(mktemp)
+  SVC_FIRST=1
+  CHN_FIRST=1
+}
+
+function conflast() {
+  echo "{" > "$gost_conf_path"
+  echo '  "services": [' >> "$gost_conf_path"
+  if [ -s "$SVC_FILE" ]; then
+    cat "$SVC_FILE" >> "$gost_conf_path"
+    echo "" >> "$gost_conf_path"
+  fi
+  echo '  ],' >> "$gost_conf_path"
+  echo '  "chains": [' >> "$gost_conf_path"
+  if [ -s "$CHN_FILE" ]; then
+    cat "$CHN_FILE" >> "$gost_conf_path"
+    echo "" >> "$gost_conf_path"
+  fi
+  echo '  ]' >> "$gost_conf_path"
+  echo "}" >> "$gost_conf_path"
+  rm -f "$SVC_FILE" "$CHN_FILE"
+}
+
+function emit_rule() {
+  local i="$1"
+  local name_prefix="svc-${i}"
+  local chain_name="chain-${i}"
+  parse_secure_port "$d_port"
+
+  case "$is_encrypt" in
+    nonencrypt)
+      add_svc "    {\"name\":\"${name_prefix}-tcp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"tcp\"},\"listener\":{\"type\":\"tcp\"},\"forwarder\":{\"nodes\":[{\"name\":\"target-0\",\"addr\":\"${d_ip}:${d_port_clean}\"}]}}"
+      add_svc "    {\"name\":\"${name_prefix}-udp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"udp\"},\"listener\":{\"type\":\"udp\"},\"forwarder\":{\"nodes\":[{\"name\":\"target-0\",\"addr\":\"${d_ip}:${d_port_clean}\"}]}}"
+      ;;
+    encrypttls|encryptws|encryptwss)
+      local dialer_type="${is_encrypt#encrypt}"
+      add_svc "    {\"name\":\"${name_prefix}-tcp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"tcp\",\"chain\":\"${chain_name}\"},\"listener\":{\"type\":\"tcp\"}}"
+      add_svc "    {\"name\":\"${name_prefix}-udp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"udp\",\"chain\":\"${chain_name}\"},\"listener\":{\"type\":\"udp\"}}"
+      if [ "$d_secure" = "true" ]; then
+        add_chn "    {\"name\":\"${chain_name}\",\"hops\":[{\"name\":\"hop-0\",\"nodes\":[{\"name\":\"node-0\",\"addr\":\"${d_ip}:${d_port_clean}\",\"connector\":{\"type\":\"relay\"},\"dialer\":{\"type\":\"${dialer_type}\",\"tls\":{\"secure\":true,\"serverName\":\"${d_ip}\"}}}]}]}"
+      else
+        add_chn "    {\"name\":\"${chain_name}\",\"hops\":[{\"name\":\"hop-0\",\"nodes\":[{\"name\":\"node-0\",\"addr\":\"${d_ip}:${d_port_clean}\",\"connector\":{\"type\":\"relay\"},\"dialer\":{\"type\":\"${dialer_type}\"}}]}]}"
+      fi
+      ;;
+    decrypttls|decryptws|decryptwss)
+      local listen_type="${is_encrypt#decrypt}"
+      local cert_file="/root/gost_cert/cert.pem"
+      local key_file="/root/gost_cert/key.pem"
+      local listener_obj=""
+      if [[ "$listen_type" == "tls" || "$listen_type" == "wss" ]]; then
+        if [[ -f "$cert_file" && -f "$key_file" ]]; then
+          listener_obj="{\"type\":\"${listen_type}\",\"tls\":{\"certFile\":\"${cert_file}\",\"keyFile\":\"${key_file}\"}}"
+        elif [[ -d "/root/gost_cert" ]]; then
+          echo -e "${Error} 检测到 /root/gost_cert 但证书文件不完整（需要 cert.pem 和 key.pem），将不启用TLS证书配置" >&2
+          listener_obj="{\"type\":\"${listen_type}\"}"
+        else
+          listener_obj="{\"type\":\"${listen_type}\"}"
+        fi
+      else
+        listener_obj="{\"type\":\"${listen_type}\"}"
+      fi
+      add_svc "    {\"name\":\"${name_prefix}-relay\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"relay\"},\"listener\":${listener_obj},\"forwarder\":{\"nodes\":[{\"name\":\"target-0\",\"addr\":\"${d_ip}:${d_port_clean}\"}]}}"
+      ;;
+    socks)
+      add_svc "    {\"name\":\"${name_prefix}-socks5\",\"addr\":\":${d_port_clean}\",\"handler\":{\"type\":\"socks5\",\"auth\":{\"username\":\"${d_ip}\",\"password\":\"${s_port}\"},\"metadata\":{\"udp\":true,\"udpBufferSize\":4096}},\"listener\":{\"type\":\"tcp\"}}"
+      ;;
+    http)
+      add_svc "    {\"name\":\"${name_prefix}-http\",\"addr\":\":${d_port_clean}\",\"handler\":{\"type\":\"http\",\"auth\":{\"username\":\"${d_ip}\",\"password\":\"${s_port}\"}},\"listener\":{\"type\":\"tcp\"}}"
+      ;;
+    ss)
+      echo -e "${Info} [跳过] rawconf 第 ${i} 行为旧 SS(gost内置) 规则，v3 版已废弃；请使用 Shadowsocks-Rust 管理 SS" >&2
+      ;;
+    peerno)
+      local strategy="$d_port_clean"
+      if [ "$strategy" = "random" ]; then strategy="rand"; fi
+      if [[ "$strategy" != "round" && "$strategy" != "rand" && "$strategy" != "fifo" && "$strategy" != "hash" ]]; then
+        echo -e "${Error} 未知负载均衡策略 ${strategy}，回退 round" >&2
+        strategy="round"
+      fi
+      local iplist_file="/root/${d_ip}.txt"
+      if [ ! -f "$iplist_file" ]; then
+        echo -e "${Error} 找不到负载均衡ip列表 ${iplist_file}，跳过该规则" >&2
+        return
+      fi
+      local nodes=""
+      local nfirst=1
+      while IFS= read -r line || [ -n "$line" ]; do
+        line=$(echo "$line" | tr -d '\r')
+        [ -z "$line" ] && continue
+        if [ "$nfirst" = "1" ]; then nfirst=0; else nodes="${nodes},"; fi
+        nodes="${nodes}{\"name\":\"node-$(echo "$line" | tr ':.' '-')\",\"addr\":\"${line}\"}"
+      done < "$iplist_file"
+      if [ -z "$nodes" ]; then
+        echo -e "${Error} 负载均衡ip列表为空 ${iplist_file}，跳过该规则" >&2
+        return
+      fi
+      add_svc "    {\"name\":\"${name_prefix}-tcp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"tcp\"},\"listener\":{\"type\":\"tcp\"},\"forwarder\":{\"nodes\":[${nodes}],\"selector\":{\"strategy\":\"${strategy}\"}}}"
+      add_svc "    {\"name\":\"${name_prefix}-udp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"udp\"},\"listener\":{\"type\":\"udp\"},\"forwarder\":{\"nodes\":[${nodes}],\"selector\":{\"strategy\":\"${strategy}\"}}}"
+      ;;
+    peertls|peerws|peerwss)
+      local dialer_type="${is_encrypt#peer}"
+      local strategy="$d_port_clean"
+      if [ "$strategy" = "random" ]; then strategy="rand"; fi
+      if [[ "$strategy" != "round" && "$strategy" != "rand" && "$strategy" != "fifo" && "$strategy" != "hash" ]]; then
+        echo -e "${Error} 未知负载均衡策略 ${strategy}，回退 round" >&2
+        strategy="round"
+      fi
+      local iplist_file="/root/${d_ip}.txt"
+      if [ ! -f "$iplist_file" ]; then
+        echo -e "${Error} 找不到负载均衡ip列表 ${iplist_file}，跳过该规则" >&2
+        return
+      fi
+      local nodes=""
+      local nfirst=1
+      while IFS= read -r line || [ -n "$line" ]; do
+        line=$(echo "$line" | tr -d '\r')
+        [ -z "$line" ] && continue
+        if [ "$nfirst" = "1" ]; then nfirst=0; else nodes="${nodes},"; fi
+        nodes="${nodes}{\"name\":\"node-$(echo "$line" | tr ':.' '-')\",\"addr\":\"${line}\",\"connector\":{\"type\":\"relay\"},\"dialer\":{\"type\":\"${dialer_type}\"}}"
+      done < "$iplist_file"
+      if [ -z "$nodes" ]; then
+        echo -e "${Error} 负载均衡ip列表为空 ${iplist_file}，跳过该规则" >&2
+        return
+      fi
+      add_svc "    {\"name\":\"${name_prefix}-tcp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"tcp\",\"chain\":\"${chain_name}\"},\"listener\":{\"type\":\"tcp\"}}"
+      add_svc "    {\"name\":\"${name_prefix}-udp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"udp\",\"chain\":\"${chain_name}\"},\"listener\":{\"type\":\"udp\"}}"
+      add_chn "    {\"name\":\"${chain_name}\",\"hops\":[{\"name\":\"hop-0\",\"selector\":{\"strategy\":\"${strategy}\"},\"nodes\":[${nodes}]}]}"
+      ;;
+    cdnno)
+      echo -e "${Info} [警告] cdnno 在 v3 中不支持 host 注入，已降级为普通 tcp/udp 转发（忽略 host: ${d_port_clean}）；建议改用 cdnws/cdnwss" >&2
+      add_svc "    {\"name\":\"${name_prefix}-tcp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"tcp\"},\"listener\":{\"type\":\"tcp\"},\"forwarder\":{\"nodes\":[{\"name\":\"target-0\",\"addr\":\"${d_ip}\"}]}}"
+      add_svc "    {\"name\":\"${name_prefix}-udp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"udp\"},\"listener\":{\"type\":\"udp\"},\"forwarder\":{\"nodes\":[{\"name\":\"target-0\",\"addr\":\"${d_ip}\"}]}}"
+      ;;
+    cdnws|cdnwss)
+      local dialer_type="${is_encrypt#cdn}"
+      add_svc "    {\"name\":\"${name_prefix}-tcp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"tcp\",\"chain\":\"${chain_name}\"},\"listener\":{\"type\":\"tcp\"}}"
+      add_svc "    {\"name\":\"${name_prefix}-udp\",\"addr\":\":${s_port}\",\"handler\":{\"type\":\"udp\",\"chain\":\"${chain_name}\"},\"listener\":{\"type\":\"udp\"}}"
+      add_chn "    {\"name\":\"${chain_name}\",\"hops\":[{\"name\":\"hop-0\",\"nodes\":[{\"name\":\"node-0\",\"addr\":\"${d_ip}\",\"connector\":{\"type\":\"relay\"},\"dialer\":{\"type\":\"${dialer_type}\",\"metadata\":{\"host\":\"${d_port_clean}\"}}}]}]}"
+      ;;
+    *)
+      echo -e "${Error} 未识别的规则类型: ${is_encrypt} (行 ${i})，已跳过" >&2
+      ;;
+  esac
+}
+
+function writeconf() {
+  if [ ! -f "$raw_conf_path" ]; then
+    return
+  fi
+  local count_line
+  count_line=$(awk 'END{print NR}' $raw_conf_path)
+  local i
+  for ((i = 1; i <= $count_line; i++)); do
+    trans_conf=$(sed -n "${i}p" $raw_conf_path)
+    [ -z "$trans_conf" ] && continue
+    eachconf_retrieve
+    emit_rule "$i"
+  done
+}
+
 function encrypt() {
   echo -e "请问您要设置的转发传输类型: "
   echo -e "-----------------------------------"
@@ -385,7 +656,6 @@ function enpeer() {
     flag_a="peerws"
   elif [ "$numpeer" == "4" ]; then
     flag_a="peerwss"
-
   else
     echo "type error, please try again"
     exit
@@ -408,84 +678,6 @@ function cdn() {
     flag_a="cdnws"
   elif [ "$numcdn" == "3" ]; then
     flag_a="cdnwss"
-  else
-    echo "type error, please try again"
-    exit
-  fi
-}
-function cert() {
-  echo -e "-----------------------------------"
-  echo -e "[1] ACME一键申请证书"
-  echo -e "[2] 手动上传证书"
-  echo -e "-----------------------------------"
-  echo -e "说明: 仅用于落地机配置，默认使用的gost内置的证书可能带来安全问题，使用自定义证书提高安全性"
-  echo -e "     配置后对本机所有tls/wss解密生效，无需再次设置"
-  read -p "请选择证书生成方式: " numcert
-
-  if [ "$numcert" == "1" ]; then
-    check_sys
-    if [[ ${release} == "centos" ]]; then
-      yum install -y socat
-    else
-      apt-get install -y socat
-    fi
-    read -p "请输入ZeroSSL的账户邮箱(至 zerossl.com 注册即可)：" zeromail
-    read -p "请输入解析到本机的域名：" domain
-    curl https://get.acme.sh | sh
-    "$HOME"/.acme.sh/acme.sh --set-default-ca --server zerossl
-    "$HOME"/.acme.sh/acme.sh --register-account -m "${zeromail}" --server zerossl
-    echo -e "ACME证书申请程序安装成功"
-    echo -e "-----------------------------------"
-    echo -e "[1] HTTP申请（需要80端口未占用）"
-    echo -e "[2] Cloudflare DNS API 申请（需要输入APIKEY）"
-    echo -e "-----------------------------------"
-    read -p "请选择证书申请方式: " certmethod
-    if [ "certmethod" == "1" ]; then
-      echo -e "请确认本机${Red_font_prefix}80${Font_color_suffix}端口未被占用, 否则会申请失败"
-      if "$HOME"/.acme.sh/acme.sh --issue -d "${domain}" --standalone -k ec-256 --force; then
-        echo -e "SSL 证书生成成功，默认申请高安全性的ECC证书"
-        if [ ! -d "$HOME/gost_cert" ]; then
-          mkdir $HOME/gost_cert
-        fi
-        if "$HOME"/.acme.sh/acme.sh --installcert -d "${domain}" --fullchainpath $HOME/gost_cert/cert.pem --keypath $HOME/gost_cert/key.pem --ecc --force; then
-          echo -e "SSL 证书配置成功，且会自动续签，证书及秘钥位于用户目录下的 ${Red_font_prefix}gost_cert${Font_color_suffix} 目录"
-          echo -e "证书目录名与证书文件名请勿更改; 删除 gost_cert 目录后用脚本重启,即自动启用gost内置证书"
-          echo -e "-----------------------------------"
-        fi
-      else
-        echo -e "SSL 证书生成失败"
-        exit 1
-      fi
-    else
-      read -p "请输入Cloudflare账户邮箱：" cfmail
-      read -p "请输入Cloudflare Global API Key：" cfkey
-      export CF_Key="${cfkey}"
-      export CF_Email="${cfmail}"
-      if "$HOME"/.acme.sh/acme.sh --issue --dns dns_cf -d "${domain}" --standalone -k ec-256 --force; then
-        echo -e "SSL 证书生成成功，默认申请高安全性的ECC证书"
-        if [ ! -d "$HOME/gost_cert" ]; then
-          mkdir $HOME/gost_cert
-        fi
-        if "$HOME"/.acme.sh/acme.sh --installcert -d "${domain}" --fullchainpath $HOME/gost_cert/cert.pem --keypath $HOME/gost_cert/key.pem --ecc --force; then
-          echo -e "SSL 证书配置成功，且会自动续签，证书及秘钥位于用户目录下的 ${Red_font_prefix}gost_cert${Font_color_suffix} 目录"
-          echo -e "证书目录名与证书文件名请勿更改; 删除 gost_cert 目录后使用脚本重启, 即重新启用gost内置证书"
-          echo -e "-----------------------------------"
-        fi
-      else
-        echo -e "SSL 证书生成失败"
-        exit 1
-      fi
-    fi
-
-  elif [ "$numcert" == "2" ]; then
-    if [ ! -d "$HOME/gost_cert" ]; then
-      mkdir $HOME/gost_cert
-    fi
-    echo -e "-----------------------------------"
-    echo -e "已在用户目录建立 ${Red_font_prefix}gost_cert${Font_color_suffix} 目录，请将证书文件 cert.pem 与秘钥文件 key.pem 上传到该目录"
-    echo -e "证书与秘钥文件名必须与上述一致，目录名也请勿更改"
-    echo -e "上传成功后，用脚本重启gost会自动启用，无需再设置; 删除 gost_cert 目录后用脚本重启,即重新启用gost内置证书"
-    echo -e "-----------------------------------"
   else
     echo "type error, please try again"
     exit
@@ -546,212 +738,26 @@ function proxy() {
     exit
   fi
 }
-function method() {
-  if [ $i -eq 1 ]; then
-    if [ "$is_encrypt" == "nonencrypt" ]; then
-      echo "        \"tcp://:$s_port/$d_ip:$d_port\",
-        \"udp://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "cdnno" ]; then
-      echo "        \"tcp://:$s_port/$d_ip?host=$d_port\",
-        \"udp://:$s_port/$d_ip?host=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peerno" ]; then
-      echo "        \"tcp://:$s_port?ip=/root/$d_ip.txt&strategy=$d_port\",
-        \"udp://:$s_port?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "encrypttls" ]; then
-      echo "        \"tcp://:$s_port\",
-        \"udp://:$s_port\"
-    ],
-    \"ChainNodes\": [
-        \"relay+tls://$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "encryptws" ]; then
-      echo "        \"tcp://:$s_port\",
-    	\"udp://:$s_port\"
-	],
-	\"ChainNodes\": [
-    	\"relay+ws://$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "encryptwss" ]; then
-      echo "        \"tcp://:$s_port\",
-		  \"udp://:$s_port\"
-	],
-	\"ChainNodes\": [
-		\"relay+wss://$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peertls" ]; then
-      echo "        \"tcp://:$s_port\",
-    	\"udp://:$s_port\"
-	],
-	\"ChainNodes\": [
-    	\"relay+tls://:?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peerws" ]; then
-      echo "        \"tcp://:$s_port\",
-    	\"udp://:$s_port\"
-	],
-	\"ChainNodes\": [
-    	\"relay+ws://:?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peerwss" ]; then
-      echo "        \"tcp://:$s_port\",
-    	\"udp://:$s_port\"
-	],
-	\"ChainNodes\": [
-    	\"relay+wss://:?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "cdnws" ]; then
-      echo "        \"tcp://:$s_port\",
-    	\"udp://:$s_port\"
-	],
-	\"ChainNodes\": [
-    	\"relay+ws://$d_ip?host=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "cdnwss" ]; then
-      echo "        \"tcp://:$s_port\",
-    	\"udp://:$s_port\"
-	],
-	\"ChainNodes\": [
-    	\"relay+wss://$d_ip?host=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "decrypttls" ]; then
-      if [ -d "$HOME/gost_cert" ]; then
-        echo "        \"relay+tls://:$s_port/$d_ip:$d_port?cert=/root/gost_cert/cert.pem&key=/root/gost_cert/key.pem\"" >>$gost_conf_path
-      else
-        echo "        \"relay+tls://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-      fi
-    elif [ "$is_encrypt" == "decryptws" ]; then
-      echo "        \"relay+ws://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "decryptwss" ]; then
-      if [ -d "$HOME/gost_cert" ]; then
-        echo "        \"relay+wss://:$s_port/$d_ip:$d_port?cert=/root/gost_cert/cert.pem&key=/root/gost_cert/key.pem\"" >>$gost_conf_path
-      else
-        echo "        \"relay+wss://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-      fi
-    elif [ "$is_encrypt" == "ss" ]; then
-      echo "        \"ss://$d_ip:$s_port@:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "socks" ]; then
-      echo "        \"socks5://$d_ip:$s_port@:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "http" ]; then
-      echo "        \"http://$d_ip:$s_port@:$d_port\"" >>$gost_conf_path
-    else
-      echo "config error"
-    fi
-  elif [ $i -gt 1 ]; then
-    if [ "$is_encrypt" == "nonencrypt" ]; then
-      echo "                \"tcp://:$s_port/$d_ip:$d_port\",
-                \"udp://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peerno" ]; then
-      echo "                \"tcp://:$s_port?ip=/root/$d_ip.txt&strategy=$d_port\",
-                \"udp://:$s_port?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "cdnno" ]; then
-      echo "                \"tcp://:$s_port/$d_ip?host=$d_port\",
-                \"udp://:$s_port/$d_ip?host=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "encrypttls" ]; then
-      echo "                \"tcp://:$s_port\",
-                \"udp://:$s_port\"
-            ],
-            \"ChainNodes\": [
-                \"relay+tls://$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "encryptws" ]; then
-      echo "                \"tcp://:$s_port\",
-	            \"udp://:$s_port\"
-	        ],
-	        \"ChainNodes\": [
-	            \"relay+ws://$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "encryptwss" ]; then
-      echo "                \"tcp://:$s_port\",
-		        \"udp://:$s_port\"
-		    ],
-		    \"ChainNodes\": [
-		        \"relay+wss://$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peertls" ]; then
-      echo "                \"tcp://:$s_port\",
-                \"udp://:$s_port\"
-            ],
-            \"ChainNodes\": [
-                \"relay+tls://:?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peerws" ]; then
-      echo "                \"tcp://:$s_port\",
-                \"udp://:$s_port\"
-            ],
-            \"ChainNodes\": [
-                \"relay+ws://:?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "peerwss" ]; then
-      echo "                \"tcp://:$s_port\",
-                \"udp://:$s_port\"
-            ],
-            \"ChainNodes\": [
-                \"relay+wss://:?ip=/root/$d_ip.txt&strategy=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "cdnws" ]; then
-      echo "                \"tcp://:$s_port\",
-                \"udp://:$s_port\"
-            ],
-            \"ChainNodes\": [
-                \"relay+ws://$d_ip?host=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "cdnwss" ]; then
-      echo "                 \"tcp://:$s_port\",
-                \"udp://:$s_port\"
-            ],
-            \"ChainNodes\": [
-                \"relay+wss://$d_ip?host=$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "decrypttls" ]; then
-      if [ -d "$HOME/gost_cert" ]; then
-        echo "        		  \"relay+tls://:$s_port/$d_ip:$d_port?cert=/root/gost_cert/cert.pem&key=/root/gost_cert/key.pem\"" >>$gost_conf_path
-      else
-        echo "        		  \"relay+tls://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-      fi
-    elif [ "$is_encrypt" == "decryptws" ]; then
-      echo "        		  \"relay+ws://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "decryptwss" ]; then
-      if [ -d "$HOME/gost_cert" ]; then
-        echo "        		  \"relay+wss://:$s_port/$d_ip:$d_port?cert=/root/gost_cert/cert.pem&key=/root/gost_cert/key.pem\"" >>$gost_conf_path
-      else
-        echo "        		  \"relay+wss://:$s_port/$d_ip:$d_port\"" >>$gost_conf_path
-      fi
-    elif [ "$is_encrypt" == "ss" ]; then
-      echo "        \"ss://$d_ip:$s_port@:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "socks" ]; then
-      echo "        \"socks5://$d_ip:$s_port@:$d_port\"" >>$gost_conf_path
-    elif [ "$is_encrypt" == "http" ]; then
-      echo "        \"http://$d_ip:$s_port@:$d_port\"" >>$gost_conf_path
-    else
-      echo "config error"
-    fi
-  else
-    echo "config error"
-    exit
-  fi
-}
 
-function writeconf() {
-  count_line=$(awk 'END{print NR}' $raw_conf_path)
-  for ((i = 1; i <= $count_line; i++)); do
-    if [ $i -eq 1 ]; then
-      trans_conf=$(sed -n "${i}p" $raw_conf_path)
-      eachconf_retrieve
-      method
-    elif [ $i -gt 1 ]; then
-      if [ $i -eq 2 ]; then
-        echo "    ],
-    \"Routes\": [" >>$gost_conf_path
-        trans_conf=$(sed -n "${i}p" $raw_conf_path)
-        eachconf_retrieve
-        multiconfstart
-        method
-        multiconflast
-      else
-        trans_conf=$(sed -n "${i}p" $raw_conf_path)
-        eachconf_retrieve
-        multiconfstart
-        method
-        multiconflast
-      fi
-    fi
-  done
-}
 function show_all_conf() {
+  if [ ! -f "$raw_conf_path" ]; then
+    echo -e "${Error} 未找到配置文件 $raw_conf_path"
+    return
+  fi
   echo -e "                      GOST 配置                        "
   echo -e "--------------------------------------------------------"
   echo -e "序号|方法\t    |本地端口\t|目的地地址:目的地端口"
   echo -e "--------------------------------------------------------"
 
+  local count_line
   count_line=$(awk 'END{print NR}' $raw_conf_path)
+  local i
   for ((i = 1; i <= $count_line; i++)); do
     trans_conf=$(sed -n "${i}p" $raw_conf_path)
+    [ -z "$trans_conf" ] && continue
     eachconf_retrieve
 
+    local str=""
     if [ "$is_encrypt" == "nonencrypt" ]; then
       str="不加密中转"
     elif [ "$is_encrypt" == "encrypttls" ]; then
@@ -775,7 +781,7 @@ function show_all_conf() {
     elif [ "$is_encrypt" == "decryptwss" ]; then
       str=" wss解密 "
     elif [ "$is_encrypt" == "ss" ]; then
-      str="   ss   "
+      str="ss(已废弃,用SS-Rust)"
     elif [ "$is_encrypt" == "socks" ]; then
       str=" socks5 "
     elif [ "$is_encrypt" == "http" ]; then
@@ -787,7 +793,7 @@ function show_all_conf() {
     elif [ "$is_encrypt" == "cdnwss" ]; then
       str="wss隧道转发CDN"
     else
-      str=""
+      str="未知"
     fi
 
     echo -e " $i  |$str  |$s_port\t|$d_ip:$d_port"
@@ -834,6 +840,73 @@ cron_restart() {
   fi
 }
 
+function cert() {
+  echo -e "-----------------------------------"
+  echo -e "[1] ACME一键申请证书"
+  echo -e "说明: 适合85/443端口未被占用且能正常申请证书的情况"
+  echo -e "-----------------------------------"
+  echo -e "[2] 手动上传证书"
+  echo -e "说明: 适合85/443端口被占用或无法正常申请证书的情况"
+  echo -e "     需手动上传证书文件并放到 /root/gost_cert 目录下"
+  echo -e "-----------------------------------"
+  read -p "请选择证书申请方式: " numcert
+
+  if [ "$numcert" == "1" ]; then
+    check_sys
+    if [[ ${release} == "centos" ]]; then
+      yum install -y curl socat
+    else
+      apt-get update
+      apt-get install -y curl socat
+    fi
+    read -p "请输入ZeroSSL的账户邮箱(至 zerossl.com 注册即可)：" zeromail
+    read -p "请输入解析到本VPS的域名：" domain
+    curl https://get.acme.sh | sh
+    "$HOME"/.acme.sh/acme.sh --set-default-ca --server zerossl
+    "$HOME"/.acme.sh/acme.sh --register-account -m "${zeromail}" --server zerossl
+    echo -e "ACME证书申请程序安装成功"
+    echo -e "-----------------------------------"
+    echo -e "[1] HTTP申请（需要80端口未占用）"
+    echo -e "[2] Cloudflare DNS API 申请（需要CF的Global API Key和邮箱）"
+    echo -e "-----------------------------------"
+    read -p "请选择证书申请方式: " certmethod
+    if [ "$certmethod" == "1" ]; then
+      if "$HOME"/.acme.sh/acme.sh --issue -d "${domain}" --standalone -k ec-256 --force; then
+        echo -e "证书申请成功"
+        rm -rf /root/gost_cert && mkdir /root/gost_cert
+        if "$HOME"/.acme.sh/acme.sh --installcert -d "${domain}" --fullchainpath /root/gost_cert/cert.pem --keypath /root/gost_cert/key.pem --ecc --force; then
+          echo -e "证书配置成功"
+        fi
+      else
+        echo -e "证书申请失败"
+      fi
+    elif [ "$certmethod" == "2" ]; then
+      read -p "请输入Cloudflare邮箱：" cfemail
+      read -p "请输入Cloudflare Global API Key：" cfkey
+      export CF_Key="$cfkey"
+      export CF_Email="$cfemail"
+      if "$HOME"/.acme.sh/acme.sh --issue --dns dns_cf -d "${domain}" --standalone -k ec-256 --force; then
+        echo -e "证书申请成功"
+        rm -rf /root/gost_cert && mkdir /root/gost_cert
+        if "$HOME"/.acme.sh/acme.sh --installcert -d "${domain}" --fullchainpath /root/gost_cert/cert.pem --keypath /root/gost_cert/key.pem --ecc --force; then
+          echo -e "证书配置成功"
+        fi
+      else
+        echo -e "证书申请失败"
+      fi
+    else
+      echo "type error, please try again"
+      exit
+    fi
+  elif [ "$numcert" == "2" ]; then
+    echo -e "请将证书文件cert.pem和key.pem上传到 /root/gost_cert 目录下"
+    echo -e "若目录不存在请先创建：mkdir -p /root/gost_cert"
+  else
+    echo "type error, please try again"
+    exit
+  fi
+}
+
 update_sh() {
   ol_version=$(curl -L -s --connect-timeout 5 https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.sh | grep "shell_version=" | head -1 | awk -F '=|"' '{print $3}')
   if [ -n "$ol_version" ]; then
@@ -847,7 +920,6 @@ update_sh() {
         exit 0
         ;;
       *) ;;
-
       esac
     else
       echo -e "                 ${Green_font_prefix}当前版本为最新版本！${Font_color_suffix}"
@@ -860,15 +932,16 @@ update_sh() {
 update_sh
 echo && echo -e "                 gost 一键安装配置脚本"${Red_font_prefix}[${shell_version}]${Font_color_suffix}"
   ----------- rockszq (fork of KANIKIG/Multi-EasyGost) -----------
-  特性: (1)本脚本采用systemd及gost配置文件对gost进行管理
+  特性: (1)本脚本采用systemd及gost配置文件对gost(v3)进行管理
         (2)能够在不借助其他工具(如screen)的情况下实现多条转发规则同时生效
         (3)机器reboot后转发不失效
   功能: (1)tcp+udp不加密转发, (2)中转机加密转发, (3)落地机解密对接转发
         (4)SS 代理改为对接 Shadowsocks-Rust（支持 SS2022/AEAD）
+  注意: v3与v2不互通，中转端与落地端需同步使用本脚本(v3)
   帮助文档：https://github.com/rockszq/Multi-EasyGost
 
- ${Green_font_prefix}1.${Font_color_suffix} 安装 gost
- ${Green_font_prefix}2.${Font_color_suffix} 更新 gost
+ ${Green_font_prefix}1.${Font_color_suffix} 安装 gost(v3)
+ ${Green_font_prefix}2.${Font_color_suffix} 更新 gost(v3 二进制)
  ${Green_font_prefix}3.${Font_color_suffix} 卸载 gost
 ————————————
  ${Green_font_prefix}4.${Font_color_suffix} 启动 gost
@@ -904,7 +977,7 @@ case "$num" in
   ;;
 7)
   rawconf
-  rm -rf /etc/gost/config.json
+  rm -rf "$gost_conf_path"
   confstart
   writeconf
   conflast
@@ -921,7 +994,7 @@ case "$num" in
   read -p "请输入你要删除的配置编号：" numdelete
   if echo $numdelete | grep -q '[0-9]'; then
     sed -i "${numdelete}d" $raw_conf_path
-    rm -rf /etc/gost/config.json
+    rm -rf "$gost_conf_path"
     confstart
     writeconf
     conflast
@@ -941,3 +1014,4 @@ case "$num" in
   echo "请输入正确数字 [1-9]"
   ;;
 esac
+
