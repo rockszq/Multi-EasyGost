@@ -195,6 +195,8 @@ function Install_ct() {
 
 function Uninstall_ct() {
   echo -e "${Info} 将卸载 gost 并删除 /etc/gost（含 rawconf 规则）"
+  systemctl stop gost 2>/dev/null
+  systemctl disable gost 2>/dev/null
   rm -rf /usr/bin/gost
   rm -rf /usr/lib/systemd/system/gost.service
   rm -rf /etc/gost
