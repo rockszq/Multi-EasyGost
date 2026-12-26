@@ -2,7 +2,7 @@
 Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Font_color_suffix="\033[0m"
 Info="${Green_font_prefix}[信息]${Font_color_suffix}"
 Error="${Red_font_prefix}[错误]${Font_color_suffix}"
-shell_version="1.1.1"
+shell_version="1.2.0"
 ct_new_ver="2.11.2" # 2.x 不再跟随官方更新
 gost_conf_path="/etc/gost/config.json"
 raw_conf_path="/etc/gost/rawconf"
@@ -92,32 +92,18 @@ function Install_ct() {
   check_file
   check_sys
   # check_new_ver
-  echo -e "若为国内机器建议使用大陆镜像加速下载"
-  read -e -p "是否使用？[y/n]:" addyn
-  [[ -z ${addyn} ]] && addyn="n"
-  if [[ ${addyn} == [Yy] ]]; then
-    rm -rf gost-linux-"$bit"-"$ct_new_ver".gz
-    wget --no-check-certificate https://gotunnel.oss-cn-shenzhen.aliyuncs.com/gost-linux-"$bit"-"$ct_new_ver".gz
-    gunzip gost-linux-"$bit"-"$ct_new_ver".gz
-    mv gost-linux-"$bit"-"$ct_new_ver" gost
-    mv gost /usr/bin/gost
-    chmod -R 777 /usr/bin/gost
-    wget --no-check-certificate https://gotunnel.oss-cn-shenzhen.aliyuncs.com/gost.service && chmod -R 777 gost.service && mv gost.service /usr/lib/systemd/system
-    mkdir /etc/gost && wget --no-check-certificate https://gotunnel.oss-cn-shenzhen.aliyuncs.com/config.json && mv config.json /etc/gost && chmod -R 777 /etc/gost
-  else
-    rm -rf gost-linux-"$bit"-"$ct_new_ver".gz
-    wget --no-check-certificate https://github.com/ginuerzh/gost/releases/download/v"$ct_new_ver"/gost-linux-"$bit"-"$ct_new_ver".gz
-    gunzip gost-linux-"$bit"-"$ct_new_ver".gz
-    mv gost-linux-"$bit"-"$ct_new_ver" gost
-    mv gost /usr/bin/gost
-    chmod -R 777 /usr/bin/gost
-    wget --no-check-certificate https://raw.githubusercontent.com/KANIKIG/Multi-EasyGost/master/gost.service && chmod -R 777 gost.service && mv gost.service /usr/lib/systemd/system
-    mkdir /etc/gost && wget --no-check-certificate https://raw.githubusercontent.com/KANIKIG/Multi-EasyGost/master/config.json && mv config.json /etc/gost && chmod -R 777 /etc/gost
-  fi
+  rm -rf gost-linux-"$bit"-"$ct_new_ver".gz
+  wget --no-check-certificate https://github.com/ginuerzh/gost/releases/download/v"$ct_new_ver"/gost-linux-"$bit"-"$ct_new_ver".gz
+  gunzip gost-linux-"$bit"-"$ct_new_ver".gz
+  mv gost-linux-"$bit"-"$ct_new_ver" gost
+  mv gost /usr/bin/gost
+  chmod -R 777 /usr/bin/gost
+  wget --no-check-certificate https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.service && chmod -R 777 gost.service && mv gost.service /usr/lib/systemd/system
+  mkdir /etc/gost && wget --no-check-certificate https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/config.json && mv config.json /etc/gost && chmod -R 777 /etc/gost
 
   systemctl enable gost && systemctl restart gost
   echo "------------------------------"
-  if test -a /usr/bin/gost -a /usr/lib/systemctl/gost.service -a /etc/gost/config.json; then
+  if test -a /usr/bin/gost -a /usr/lib/systemd/system/gost.service -a /etc/gost/config.json; then
     echo "gost安装成功"
     rm -rf "$(pwd)"/gost
     rm -rf "$(pwd)"/gost.service
@@ -127,7 +113,6 @@ function Install_ct() {
     rm -rf "$(pwd)"/gost
     rm -rf "$(pwd)"/gost.service
     rm -rf "$(pwd)"/config.json
-    rm -rf "$(pwd)"/gost.sh
   fi
 }
 function Uninstall_ct() {
@@ -167,8 +152,8 @@ function read_protocol() {
   echo -e "说明: 对于经由gost加密中转的流量, 通过此选项进行解密并转发给本机的代理服务端口或转发给其他远程机器"
   echo -e "      一般设置在用于接收中转流量的国外机器上"
   echo -e "-----------------------------------"
-  echo -e "[4] 一键安装ss/socks5/http代理"
-  echo -e "说明: 使用gost内置的代理协议，轻量且易于管理"
+  echo -e "[4] 一键安装代理(SS via Shadowsocks-Rust / socks5+http via gost)"
+  echo -e "说明: Shadowsocks 由 rockszq/Shadowsocks-Rust 管理(SS2022/AEAD); socks5/http 仍使用gost内置"
   echo -e "-----------------------------------"
   echo -e "[5] 进阶：多落地均衡负载"
   echo -e "说明: 支持各种加密方式的简单均衡负载"
@@ -196,10 +181,7 @@ function read_protocol() {
   fi
 }
 function read_s_port() {
-  if [ "$flag_a" == "ss" ]; then
-    echo -e "-----------------------------------"
-    read -p "请输入ss密码: " flag_b
-  elif [ "$flag_a" == "socks" ]; then
+  if [ "$flag_a" == "socks" ]; then
     echo -e "-----------------------------------"
     read -p "请输入socks密码: " flag_b
   elif [ "$flag_a" == "http" ]; then
@@ -212,36 +194,7 @@ function read_s_port() {
   fi
 }
 function read_d_ip() {
-  if [ "$flag_a" == "ss" ]; then
-    echo -e "------------------------------------------------------------------"
-    echo -e "请问您要设置的ss加密(仅提供常用的几种): "
-    echo -e "-----------------------------------"
-    echo -e "[1] aes-256-gcm"
-    echo -e "[2] aes-256-cfb"
-    echo -e "[3] chacha20-ietf-poly1305"
-    echo -e "[4] chacha20"
-    echo -e "[5] rc4-md5"
-    echo -e "[6] AEAD_CHACHA20_POLY1305"
-    echo -e "-----------------------------------"
-    read -p "请选择ss加密方式: " ssencrypt
-
-    if [ "$ssencrypt" == "1" ]; then
-      flag_c="aes-256-gcm"
-    elif [ "$ssencrypt" == "2" ]; then
-      flag_c="aes-256-cfb"
-    elif [ "$ssencrypt" == "3" ]; then
-      flag_c="chacha20-ietf-poly1305"
-    elif [ "$ssencrypt" == "4" ]; then
-      flag_c="chacha20"
-    elif [ "$ssencrypt" == "5" ]; then
-      flag_c="rc4-md5"
-    elif [ "$ssencrypt" == "6" ]; then
-      flag_c="AEAD_CHACHA20_POLY1305"
-    else
-      echo "type error, please try again"
-      exit
-    fi
-  elif [ "$flag_a" == "socks" ]; then
+  if [ "$flag_a" == "socks" ]; then
     echo -e "-----------------------------------"
     read -p "请输入socks用户名: " flag_c
   elif [ "$flag_a" == "http" ]; then
@@ -296,7 +249,7 @@ function read_d_ip() {
     echo -e "------------------------------------------------------------------"
     echo -e "请问你要将本机从${flag_b}接收到的流量转发向哪个IP或域名?"
     echo -e "注: IP既可以是[远程机器/当前机器]的公网IP, 也可是以本机本地回环IP(即127.0.0.1)"
-    echo -e "具体IP地址的填写, 取决于接收该流量的服务正在监听的IP(详见: https://github.com/KANIKIG/Multi-EasyGost)"
+    echo -e "具体IP地址的填写, 取决于接收该流量的服务正在监听的IP(详见: https://github.com/rockszq/Multi-EasyGost)"
     if [[ ${is_cert} == [Yy] ]]; then
       echo -e "注意: 落地机开启自定义tls证书，务必填写${Red_font_prefix}域名${Font_color_suffix}"
     fi
@@ -304,11 +257,7 @@ function read_d_ip() {
   fi
 }
 function read_d_port() {
-  if [ "$flag_a" == "ss" ]; then
-    echo -e "------------------------------------------------------------------"
-    echo -e "请问你要设置ss代理服务的端口?"
-    read -p "请输入: " flag_d
-  elif [ "$flag_a" == "socks" ]; then
+  if [ "$flag_a" == "socks" ]; then
     echo -e "------------------------------------------------------------------"
     echo -e "请问你要设置socks代理服务的端口?"
     read -p "请输入: " flag_d
@@ -563,17 +512,31 @@ function decrypt() {
     exit
   fi
 }
+function install_ss_rust() {
+  echo -e "------------------------------------------------------------------"
+  echo -e "${Info} 将使用 rockszq/Shadowsocks-Rust 管理脚本安装/管理 Shadowsocks (SS2022/AEAD)"
+  echo -e "${Info} 项目地址: https://github.com/rockszq/Shadowsocks-Rust"
+  echo -e "------------------------------------------------------------------"
+  if [ -f "$(pwd)/ss-rust.sh" ]; then
+    echo -e "${Info} 检测到当前目录已有 ss-rust.sh，直接运行"
+    bash "$(pwd)/ss-rust.sh"
+  else
+    echo -e "${Info} 正在获取 ss-rust.sh ..."
+    wget -O ss-rust.sh --no-check-certificate https://raw.githubusercontent.com/rockszq/Shadowsocks-Rust/master/ss-rust.sh && chmod +x ss-rust.sh && ./ss-rust.sh
+  fi
+  exit 0
+}
 function proxy() {
   echo -e "------------------------------------------------------------------"
   echo -e "请问您要设置的代理类型: "
   echo -e "-----------------------------------"
-  echo -e "[1] shadowsocks"
+  echo -e "[1] Shadowsocks (Shadowsocks-Rust, 支持 SS2022/AEAD，推荐)"
   echo -e "[2] socks5(强烈建议加隧道用于Telegram代理)"
   echo -e "[3] http"
   echo -e "-----------------------------------"
   read -p "请选择代理类型: " numproxy
   if [ "$numproxy" == "1" ]; then
-    flag_a="ss"
+    install_ss_rust
   elif [ "$numproxy" == "2" ]; then
     flag_a="socks"
   elif [ "$numproxy" == "3" ]; then
@@ -872,14 +835,14 @@ cron_restart() {
 }
 
 update_sh() {
-  ol_version=$(curl -L -s --connect-timeout 5 https://raw.githubusercontent.com/KANIKIG/Multi-EasyGost/master/gost.sh | grep "shell_version=" | head -1 | awk -F '=|"' '{print $3}')
+  ol_version=$(curl -L -s --connect-timeout 5 https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.sh | grep "shell_version=" | head -1 | awk -F '=|"' '{print $3}')
   if [ -n "$ol_version" ]; then
     if [[ "$shell_version" != "$ol_version" ]]; then
       echo -e "存在新版本，是否更新 [Y/N]?"
       read -r update_confirm
       case $update_confirm in
       [yY][eE][sS] | [yY])
-        wget -N --no-check-certificate https://raw.githubusercontent.com/KANIKIG/Multi-EasyGost/master/gost.sh
+        wget -N --no-check-certificate https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.sh
         echo -e "更新完成"
         exit 0
         ;;
@@ -896,12 +859,13 @@ update_sh() {
 
 update_sh
 echo && echo -e "                 gost 一键安装配置脚本"${Red_font_prefix}[${shell_version}]${Font_color_suffix}"
-  ----------- KANIKIG -----------
+  ----------- rockszq (fork of KANIKIG/Multi-EasyGost) -----------
   特性: (1)本脚本采用systemd及gost配置文件对gost进行管理
         (2)能够在不借助其他工具(如screen)的情况下实现多条转发规则同时生效
         (3)机器reboot后转发不失效
   功能: (1)tcp+udp不加密转发, (2)中转机加密转发, (3)落地机解密对接转发
-  帮助文档：https://github.com/KANIKIG/Multi-EasyGost
+        (4)SS 代理改为对接 Shadowsocks-Rust（支持 SS2022/AEAD）
+  帮助文档：https://github.com/rockszq/Multi-EasyGost
 
  ${Green_font_prefix}1.${Font_color_suffix} 安装 gost
  ${Green_font_prefix}2.${Font_color_suffix} 更新 gost

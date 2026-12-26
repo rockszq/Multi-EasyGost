@@ -8,12 +8,12 @@
 ## 简介
 
 > 项目地址及帮助文档:  
-> https://github.com/KANIKIG/Multi-EasyGost
+> https://github.com/rockszq/Multi-EasyGost (fork of KANIKIG/Multi-EasyGost)
 ***
 ## 脚本
 
 * 启动脚本  
-  `wget --no-check-certificate -O gost.sh https://raw.githubusercontent.com/KANIKIG/Multi-EasyGost/master/gost.sh && chmod +x gost.sh && ./gost.sh`  
+  `wget --no-check-certificate -O gost.sh https://raw.githubusercontent.com/rockszq/Multi-EasyGost/master/gost.sh && chmod +x gost.sh && ./gost.sh`  
 * 再次运行本脚本只需要输入`./gost.sh`回车即可  
 
 > 注：由于 gost v2.11.2 功能稳定，此脚本将一直采用该版本，后续不再跟随官方更新
@@ -35,9 +35,9 @@
 - 新支持传输类型
   - relay+ws
   - relay+wss
-- 落地机一键创建ss/socks5/http代理 (gost内置)
+- Shadowsocks 由 [Shadowsocks-Rust](https://github.com/rockszq/Shadowsocks-Rust) 管理（支持 SS2022/AEAD，替代 gost 内置落后 SS）
+- 落地机一键创建socks5/http代理 (gost内置)
 - 支持多传输类型的多落地简单型均衡负载
-- 增加gost国内加速下载镜像
 - 简单创建或删除gost定时重启任务
 - 脚本自动检查更新
 - 转发CDN自选节点ip
